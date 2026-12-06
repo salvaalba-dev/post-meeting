@@ -123,6 +123,17 @@ se comprobó una vez con un envío real (sendmail → smtp-relay → Gmail, cinc
 adjuntos, md5 idénticos, mensaje de prueba borrado). Si un MTA reescribiera el
 cuerpo, el gate se cerraría en falso: bloquearía la limpieza, no la autorizaría.
 
+Y no confundir las dos pruebas: `--explain` consulta Gmail y Drive reales en
+modo lectura; el arnés no sale de su mundo sintético.
+
+## Documentación
+
+| Documento | Para qué |
+|---|---|
+| [`OPERACION.md`](OPERACION.md) | referencia de operación: estados, veredictos y qué hacer con cada uno |
+| [`PARITY.md`](PARITY.md) | contrato de paridad entre este repo y el despliegue |
+| [`tools/parity-check.sh`](tools/parity-check.sh) | lo comprueba: `./tools/parity-check.sh` |
+
 ## Nota de saneamiento
 
 Este repositorio es una copia saneada del despliegue original: el dominio, los

@@ -1,0 +1,72 @@
+# Manifiesto de paridad repo <-> despliegue (/opt/post-meeting).
+#
+# Lo lee tools/parity-check.sh. Es la fuente de verdad de qué debe haber
+# en cada lado; un fichero que no esté aquí se denuncia como NO-DECLARADO
+# en vez de ignorarse.
+#
+# Estados:
+#   same        idéntico byte a byte en los dos lados
+#   sanitized   mismo código, difiere SOLO en constantes saneadas
+#   vps-only    vive en el despliegue y no se publica
+#   repo-only   vive en el repo y no se copia al despliegue
+#
+# Formato: estado <TAB> ruta <TAB> motivo
+
+# --- idénticos -------------------------------------------------------------
+same	au-brand/Anagrama_AU.png	marca de AU, se publica para el generador de PDFs
+same	au-brand/Logo_AU_horizontal.png	marca de AU
+same	au-brand/Marca_agua_AU.png	marca de AU
+same	build-routing-catalog.py
+same	coherencia.py
+same	finalize-recording.py
+same	fuentes.py
+same	fusionar.py
+same	get-dept.py
+same	meeting-order.py
+same	pipelines/_plantilla.md
+same	prompt-coherencia.txt
+same	resolve-request-context.py
+same	resolve-route.py
+same	tests/gate-arrival-test.py	el arnés es idéntico byte a byte
+same	OPERACION.md	referencia operativa: canónica en el repo, copiada al despliegue
+
+# --- saneados --------------------------------------------------------------
+sanitized	acta.py	dominio, buzón subject, nombre de ejemplo
+sanitized	acta_a_pdf.py	dominio en el pie legal
+sanitized	au-brand/html_to_pdf.js	dominio en el pie de página
+sanitized	check-maps.py	alias real -> descripción genérica en el docstring
+sanitized	cotejo.py	SUBJECT del buzón de lectura
+sanitized	diag.py	subject e ID de carpeta Drive
+sanitized	drive-find.py	subject por omisión
+sanitized	drive-ls.py	subject
+sanitized	get-dept2.py	subject e ID de carpeta
+sanitized	get-dept-coord.py	subject e ID de carpeta
+sanitized	plantillas/AU_ActaReunion.md	dominio en el pie
+sanitized	post-meeting.sh	dominio, remitentes, Reply-To y Message-ID
+sanitized	README.md	el del despliegue es el manual interno de operación
+sanitized	routing_common.py	MEETING_HOST, subject y ruta por omisión de la clave
+sanitized	test-routing-phase2.py	dominio y nombres de personas en los fixtures
+
+# --- solo en el despliegue -------------------------------------------------
+vps-only	patch-cotejo-borrar.py	resto de parcheo, se conserva como historia
+vps-only	patch-pipeline.py	resto de parcheo
+vps-only	patch-pipeline3.py	resto de parcheo
+vps-only	patch-pipeline4.py	resto de parcheo
+vps-only	patch-pipeline5.py	resto de parcheo
+vps-only	patch-pipeline6.py	resto de parcheo
+vps-only	patch-pipeline7.py	resto de parcheo
+vps-only	patch-upload.py	resto de parcheo
+vps-only	patch-upload2.py	resto de parcheo
+vps-only	probe403.py	sondeo de una vez, no es código del pipeline
+vps-only	setup-ordenes.py	alta de una carpeta de Drive, de una vez
+vps-only	setup-ordenes2.py	alta de una carpeta de Drive, de una vez
+
+# --- solo en el repo -------------------------------------------------------
+repo-only	LICENSE	MIT
+repo-only	au-brand/NOTICE	marcas de AU fuera de la licencia
+repo-only	.gitignore	excluye config, catálogo y artefactos
+repo-only	config.example	claves documentadas, sin valores
+repo-only	routing-catalog.example.json	forma del catálogo, sin IDs
+repo-only	PARITY.md	este contrato, explicado
+repo-only	tools/parity-check.sh	el comprobador
+repo-only	tools/parity.manifest	la lista que lee el comprobador

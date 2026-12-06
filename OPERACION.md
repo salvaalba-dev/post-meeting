@@ -1,0 +1,140 @@
+# Operación y diagnóstico — post-meeting
+
+Referencia para cuando algo falla: qué significa cada estado, qué hacer con
+cada veredicto y qué no se toca nunca. Está saneada (sin dominio real, sin
+buzones, sin IDs de Drive) para que pueda vivir en el repo y a la vez copiada
+en el despliegue.
+
+## 1. Dónde vive cada cosa
+
+| Ruta (despliegue) | Qué es |
+|---|---|
+| `/opt/post-meeting/` | código; `/opt/whisper-transcribe/` y `/opt/diarize/` son el STT |
+| `/opt/post-meeting/config` | configuración real (0600): mapas de departamentos y bandejas |
+| `/opt/post-meeting/routing-catalog.json` | catálogo de rutas, generado desde los mapas |
+| `/var/recordings/` | grabaciones `.mp4` y sus sidecars (`.dept`, `.jibri.json`, `.meta.json`) |
+| `/var/lib/post-meeting/entregas/<fecha>_<sala>/` | paquete entregado + `meta.json` con recibo y llegada |
+| `/var/lib/post-meeting/archive-work/<sala>/` | copia de trabajo de lo archivado |
+| `/var/lib/post-meeting/cleanup-runs.jsonl` | registro de cada pasada de borrado |
+| `post-meeting.timer` | lanza el post-proceso; 08:00 UTC |
+
+## 2. La cadena
+
+```
+post-meeting.timer
+  └─ post-meeting.sh            por cada .mp4 estable
+       ├─ resolve-route.py      ¿de qué departamento es? sin orden → HOLD
+       ├─ STT + resumen + acta + PDFs
+       ├─ subida a la bandeja/carpeta del departamento (Drive)
+       ├─ cotejo.py --prepare-delivery / --send-delivery   → recibo schema 2
+       ├─ cotejo.py --verify-arrival                       → bloque arrival
+       └─ cotejo.py [--borrar]                             → puerta de borrado
+```
+
+El recibo acredita **salida** del host (canal, destinatario, `Message-ID`).
+La llegada es otra cosa: se **observa** en el buzón destino, descargando cada
+adjunto y comparando su `md5` con el que el recibo ya guarda.
+
+## 3. Estados
+
+| Estado | Significado | Qué se hace |
+|---|---|---|
+| `VERIFIED` | paquete completo, copia en el archivo y llegada acreditada | nada; es candidato a borrado |
+| `HOLD` | falta una condición; `--explain` dice cuál | resolver la causa; no forzar |
+| `RETAINED` | cerrado **por decisión** (motivo, autor, fecha en `meta.json`) | nada; nunca es candidato a borrado |
+| `ERROR` | fallo técnico (Gmail no responde, descarga rota) | reintentar; no se borra nada |
+
+`RETAINED` no es un `HOLD` más limpio: es una decisión de custodia. Sigue
+pasando los controles de integridad, así que si un objeto desaparece de Drive
+un caso cerrado sigue avisando.
+
+## 4. Veredictos y qué hacer
+
+| Veredicto | Causa | Acción |
+|---|---|---|
+| `delivery-missing-or-ambiguous` | no hay —o hay dos— carpetas `<fecha>_<sala>` | mirar `entregas/`; no renombrar a mano sin saber cuál es |
+| `explicit-final-archive-required` | el departamento no tiene carpeta final en `CLEANUP_ARCHIVE_MAP` | añadir la ruta y regenerar el catálogo |
+| `delivery-not-confirmed` | el recibo no es schema 2, o no tiene canal, o no tiene huella | regenerar **solo** si hay evidencia original; si no, se archiva con custodia |
+| `receipt-without-message-id` | recibo sin `Message-ID` válido | igual que arriba |
+| `delivery-content-changed` | los artefactos locales ya no coinciden con `files[]` | alguien tocó el paquete después de emitir el recibo: investigar |
+| `delivery-copy-mismatch` | la copia de `entregas/` difiere del original | investigar antes de nada |
+| `artifact-not-in-final-archive` | falta en Drive un objeto con ese tamaño y `md5` | resubir; comprobar que se subió a la carpeta final |
+| `conflicting-archive-object` | dos objetos de Drive con la misma identidad y tamaño distinto | revisar el Drive antes de continuar |
+| `arrival-not-verified` | no hay observación válida de llegada | `--verify-arrival` sobre la entrega |
+| `arrival-search-failed` | Gmail no respondió | reintentar; es `ERROR`, no un fallo del paquete |
+| `arrival-not-found` | el mensaje no está en el buzón destino | comprobar el buzón; puede haberse movido o borrado |
+| `arrival-ambiguous` | dos mensajes con el mismo `Message-ID` | determinar cuál es; no borrar |
+| `arrival-in-trash` | el mensaje está en la papelera | sacarlo o asumir que no llegó |
+| `arrival-message-id-mismatch` | la observación no es de este mensaje | regenerar la observación |
+| `arrival-attachment-mismatch` | el conjunto de adjuntos no coincide (nombre/tamaño) | investigar el mensaje |
+| `arrival-attachment-content-mismatch` | los bytes descargados no dan el `md5` del recibo | **el mensaje fue alterado**: no borrar, avisar |
+| `arrival-attachment-unreadable` / `-unverifiable` / `-unmeasurable` | el adjunto no se pudo descargar o medir | `ERROR`: reintentar |
+| `delivery-changed-before-arrival` | el recibo cambió mientras se verificaba | concurrencia: repetir la pasada |
+| `shared-local-derivatives` | dos `.mp4` de la misma sala | no se puede atribuir: separar antes |
+| `error:<Clase>` | fallo no clasificado | mirar el journal; nunca expone cuerpo de respuesta |
+
+## 5. Comandos
+
+```sh
+# Lectura: imprime el hueco exacto por grabación. NO borra.
+# Ojo: importa el código y consulta Gmail y Drive (modo lectura). No es inerte.
+/opt/whisper-transcribe/venv/bin/python /opt/post-meeting/cotejo.py --explain
+
+# Pasada real de borrado: re-consulta el buzón en ese instante, grabación a
+# grabación, y reescribe el bloque arrival. Solo retira lo VERIFIED.
+/opt/whisper-transcribe/venv/bin/python /opt/post-meeting/cotejo.py --borrar
+
+# Observar la llegada de una entrega concreta (escribe el bloque arrival).
+/opt/whisper-transcribe/venv/bin/python /opt/post-meeting/cotejo.py \
+  --verify-arrival /var/lib/post-meeting/entregas/<fecha>_<sala>/meta.json
+
+# Coherencia de los tres mapas (no limpia si divergen).
+/opt/whisper-transcribe/venv/bin/python /opt/post-meeting/check-maps.py
+
+# Prueba seca de la puerta de llegada (dobles de Gmail y Drive, no toca datos).
+/opt/whisper-transcribe/venv/bin/python /opt/post-meeting/tests/gate-arrival-test.py
+```
+
+`--explain` y `--borrar` son incompatibles por diseño: primero se lee, luego se
+decide. Cada pasada con `--borrar` deja una línea en `cleanup-runs.jsonl` con
+origen (`timer`/`systemd`/`manual`), unidad, uid y el reparto de veredictos.
+
+## 6. Reglas que no se rompen
+
+1. **No se reenvía un paquete** para «arreglar» un recibo. Duplicar evidencia es
+   peor que no tenerla.
+2. **No se emite un recibo nuevo** si no existe la huella original. Sin huella,
+   se archiva con evidencia de custodia y el recibo legacy se queda como está.
+3. **No se borra a mano.** Si la puerta no lo autoriza, no está autorizado.
+4. **Un caso cerrado por decisión no se borra nunca**, aunque la llegada falte.
+5. **La llegada no caduca en silencio**: al borrar se vuelve a preguntar. Una
+   observación de más de 24 h se marca `arrival-stale` en `--explain`.
+
+## 7. ¿Está el despliegue en sincronía con el repo?
+
+```sh
+git clone https://github.com/salvaalba-dev/post-meeting.git
+cd post-meeting && ./tools/parity-check.sh
+```
+
+Compara cada fichero con `/opt/post-meeting` y falla si algo se apartó de
+`tools/parity.manifest`: idéntico, saneado, solo-despliegue o solo-repo. Un
+fichero nuevo sin declarar también es un fallo — así no se cuela código que
+nunca llegó al otro lado. Sale 1 y dice qué línea.
+
+## 8. Volver atrás
+
+- **Cambio de código**: los `.bak-maki-<motivo>-<timestamp>` junto al fichero
+  son la historia. Restaurar es copiar encima y volver a pasar el arnés.
+- **Restauración completa**: el backup del VPS devuelve `/opt` y `/var/lib`.
+  Después de restaurar: `parity-check.sh` y el arnés. Si el backup es anterior
+  a un parche, la paridad lo va a decir.
+- **Nunca** restaurar ni borrar grabaciones para «desatascar» una pasada.
+
+## 9. Orden de diagnosis
+
+1. `--explain` → qué veredicto y en qué condición.
+2. `check-maps.py` → si el veredicto apunta a rutas.
+3. `journalctl -u post-meeting` y `cleanup-runs.jsonl` → qué pasó y cuándo.
+4. Buzón destino → ¿el mensaje está, tiene los adjuntos, con qué bytes?
+5. Solo entonces, tocar configuración o volver a emitir evidencia.
