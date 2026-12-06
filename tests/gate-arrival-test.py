@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Dry run of the deletion gate's arrival re-check. Touches no live data.
+"""Dry run of the deletion gate's live arrival re-check. Touches no live data.
 
 Builds throwaway recordings in a private temp tree, a synthetic schema-2
 receipt and a fake Gmail reader, then asks cleanup_plan() for a verdict in
-each scenario. Nothing is deleted: the plan is never handed to
-remove_verified(), and the API functions are stubbed.
+each scenario. Gmail and Drive are stubbed; nothing is deleted, because the
+returned plan is never handed to remove_verified(). The scenarios cover the
+whole arrival witness: message identity, attachment set, and the bytes of
+each attachment compared against the md5 the receipt already carries.
 """
 
+import base64
 import importlib.util
 import json
 import os
@@ -24,7 +27,7 @@ spec.loader.exec_module(cotejo)
 
 STEM = "2026-12-05-10-00_reunion_gate_prueba_2026-12-05-10-00-11"
 MESSAGE_ID = "<postmeeting.0123456789abcdef@example.org>"
-MAILBOX = "proyectos@example.org"
+MAILBOX = "almaponia@example.org"
 FILES = [
     (STEM + ".acta.pdf", b"%PDF-1.4 acta\n" * 40),
     (STEM + ".resumen.md", b"# resumen\n" * 30),
@@ -34,37 +37,68 @@ FILES = [
 ]
 
 
+def same_size_alter(content):
+    """Different bytes, identical length: invisible to a metadata check."""
+    altered = bytearray(content)
+    altered[0] ^= 0xFF
+    altered[-1] ^= 0xFF
+    return bytes(altered)
+
+
 class FakeGmail:
     """A request() that answers from a message table, or fails on demand."""
 
-    def __init__(self, present=True, attachments=None, fail=None, found=1):
+    def __init__(
+        self,
+        present=True,
+        attachments=None,
+        contents=None,
+        fail=None,
+        fail_attachments=None,
+        found=1,
+        with_ids=True,
+    ):
         self.present = present
         self.attachments = attachments
+        self.contents = contents
         self.fail = fail
+        self.fail_attachments = fail_attachments
         self.found = found
-        self.queries = 0
+        self.with_ids = with_ids
+        self.downloaded = 0
 
     def __call__(self, path, params):
-        self.queries += 1
         if self.fail:
             raise self.fail
         if path == "messages":
             if not self.present:
                 return {"messages": []}
             return {"messages": [{"id": "abc123def4"} for _ in range(self.found)]}
-        payload = {
-            "headers": [{"name": "Message-ID", "value": MESSAGE_ID}],
-            "parts": [
-                {"filename": name, "body": {"size": size}}
-                for name, size in self.attachments
-            ],
-        }
+        if "/attachments/" in path:
+            if self.fail_attachments:
+                raise self.fail_attachments
+            key = path.rsplit("/", 1)[-1]
+            content = self.contents[key]
+            self.downloaded += len(content)
+            return {
+                "data": base64.urlsafe_b64encode(content).decode().rstrip("="),
+                "size": len(content),
+            }
+        parts = []
+        for index, (name, size) in enumerate(self.attachments):
+            body = {"size": size}
+            if self.with_ids:
+                body["attachmentId"] = "att%d" % index
+            parts.append({"filename": name, "body": body})
         return {
             "id": "abc123def4",
             "threadId": "t1",
             "labelIds": ["INBOX", "UNREAD"],
             "internalDate": "1764842400000",
-            "payload": payload,
+            "payload": {
+                "headers": [{"name": "Message-ID", "value": MESSAGE_ID}],
+                "parts": parts,
+            },
         }
 
 
@@ -113,6 +147,10 @@ def exact_files():
     return [(name, len(content)) for name, content in FILES]
 
 
+def exact_contents():
+    return {("att%d" % index): content for index, (_, content) in enumerate(FILES)}
+
+
 def run(label, gmail, stored_age=None, expect=None):
     with tempfile.TemporaryDirectory(prefix="gate-test-") as tmp:
         recording, deliveries, routes, meta_path = build(Path(tmp))
@@ -137,30 +175,77 @@ def run(label, gmail, stored_age=None, expect=None):
         except cotejo.Pending as exc:
             verdict = "HOLD " + str(exc)
         except Exception as exc:
-            import traceback
-            traceback.print_exc()
             verdict = "ERROR " + type(exc).__name__
         ok = "PASS" if (expect is None or verdict.startswith(expect)) else "FAIL"
-        print("%-4s %-46s %s" % (ok, label, verdict))
+        print("%-4s %-42s %s" % (ok, label, verdict))
         return ok == "PASS"
 
 
 def main():
-    exact = [(name, len(content)) for name, content in FILES]
-    altered = [(name, len(content)) for name, content in FILES]
-    # Same name, same size, different bytes: the boundary of the test.
-    altered[2] = (altered[2][0], altered[2][1])
+    exact = exact_files()
+    good = exact_contents()
+    # Same name, same size, different bytes: the case a metadata check misses.
+    altered_contents = exact_contents()
+    altered_contents["att2"] = same_size_alter(FILES[2][1])
     missing = exact[:4]
     extra = exact + [("anexo_inesperado.pdf", 1234)]
+    extra_contents = exact_contents()
+    extra_contents["att5"] = b"x" * 1234
     results = [
-        run("paquete de 5 adjuntos, buzón intacto", FakeGmail(attachments=exact), expect="VERIFIED"),
-        run("adjunto alterado con mismo nombre y tamaño", FakeGmail(attachments=altered), expect="VERIFIED"),
-        run("falta un adjunto", FakeGmail(attachments=missing), expect="HOLD arrival-attachment-mismatch"),
-        run("adjunto de más", FakeGmail(attachments=extra), expect="HOLD arrival-attachment-mismatch"),
-        run("mensaje borrado del buzón tras la foto", FakeGmail(present=False), stored_age="2026-11-01T09:00:00Z", expect="HOLD arrival-not-found"),
-        run("foto reciente y buzón intacto", FakeGmail(attachments=exact), stored_age="2026-12-06T16:00:00Z", expect="VERIFIED"),
-        run("Gmail no responde (HTTP 503)", FakeGmail(fail=OSError("503")), expect="ERROR OSError"),
-        run("respuesta ambigua (dos mensajes)", FakeGmail(attachments=exact, found=2), expect="HOLD arrival-ambiguous"),
+        run(
+            "paquete de 5 adjuntos, buzón intacto",
+            FakeGmail(attachments=exact, contents=good),
+            expect="VERIFIED",
+        ),
+        run(
+            "adjunto alterado, mismo nombre y tamaño",
+            FakeGmail(attachments=exact, contents=altered_contents),
+            expect="HOLD arrival-attachment-content-mismatch",
+        ),
+        run(
+            "falta un adjunto",
+            FakeGmail(attachments=missing, contents=good),
+            expect="HOLD arrival-attachment-mismatch",
+        ),
+        run(
+            "adjunto de más",
+            FakeGmail(attachments=extra, contents=extra_contents),
+            expect="HOLD arrival-attachment-mismatch",
+        ),
+        run(
+            "adjunto sin identificador descargable",
+            FakeGmail(attachments=exact, contents=good, with_ids=False),
+            expect="HOLD arrival-attachment-unverifiable",
+        ),
+        run(
+            "mensaje borrado del buzón tras la foto",
+            FakeGmail(present=False, contents=good),
+            stored_age="2026-11-01T09:00:00Z",
+            expect="HOLD arrival-not-found",
+        ),
+        run(
+            "foto reciente y buzón intacto",
+            FakeGmail(attachments=exact, contents=good),
+            stored_age="2026-12-06T16:00:00Z",
+            expect="VERIFIED",
+        ),
+        run(
+            "Gmail no responde (HTTP 503)",
+            FakeGmail(fail=OSError("503")),
+            expect="ERROR OSError",
+        ),
+        run(
+            "descarga de adjunto falla (HTTP 503)",
+            FakeGmail(
+                attachments=exact, contents=good, fail_attachments=OSError("503")
+            ),
+            expect="ERROR OSError",
+        ),
+        run(
+            "respuesta ambigua (dos mensajes)",
+            FakeGmail(attachments=exact, contents=good, found=2),
+            expect="HOLD arrival-ambiguous",
+        ),
     ]
     print("\n%d/%d escenarios como se esperaba" % (sum(results), len(results)))
     return 0 if all(results) else 1

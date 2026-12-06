@@ -2,6 +2,7 @@
 """Verify each local artifact in its explicit final archive before cleanup."""
 
 import argparse
+import base64
 import email.policy
 import email.utils
 import hashlib
@@ -477,22 +478,60 @@ def arrival_record(metadata, request):
         raise Pending("arrival-message-id-mismatch")
     attachments = []
     for part in message_parts(payload):
-        size = (part.get("body") or {}).get("size")
+        body = part.get("body") or {}
+        size = body.get("size")
         if not isinstance(size, int):
             raise Pending("arrival-attachment-unmeasurable")
-        attachments.append({"name": part["filename"], "size": size})
+        # A name and a size describe a shape, not a document. Gmail has just
+        # told us the part's metadata; only the bytes prove that what arrived
+        # is what this host handed off. The receipt already carries each
+        # artifact's md5, so this costs one download per attachment (about
+        # 2.7 MB for a real package) and never touches the recording.
+        attachment_id = body.get("attachmentId")
+        if not isinstance(attachment_id, str) or not attachment_id:
+            raise Pending("arrival-attachment-unverifiable")
+        blob = request(
+            "messages/%s/attachments/%s"
+            % (
+                urllib.parse.quote(identity, safe=""),
+                urllib.parse.quote(attachment_id, safe=""),
+            ),
+            {},
+        )
+        data = blob.get("data")
+        if not isinstance(data, str):
+            raise Pending("arrival-attachment-unverifiable")
+        try:
+            content = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+        except (ValueError, TypeError):
+            raise Pending("arrival-attachment-unreadable")
+        if len(content) != size:
+            raise Pending("arrival-attachment-mismatch")
+        attachments.append(
+            {
+                "name": part["filename"],
+                "size": size,
+                "md5": hashlib.md5(content).hexdigest(),
+            }
+        )
     expected_files = receipt.get("files")
     if not isinstance(expected_files, list) or not expected_files:
         raise Pending("delivery-not-confirmed")
-    expected = sorted(
-        (entry.get("name"), entry.get("size"))
+    expected = [
+        entry
         for entry in expected_files[1:]
         if isinstance(entry, dict)
         and not str(entry.get("name", "")).endswith(".coherencia.md")
-    )
-    observed = sorted((entry["name"], entry["size"]) for entry in attachments)
-    if observed != expected:
+    ]
+    if sorted((e.get("name"), e.get("size")) for e in attachments) != sorted(
+        (e.get("name"), e.get("size")) for e in expected
+    ):
         raise Pending("arrival-attachment-mismatch")
+    # Same names, same sizes, different bytes: the case metadata cannot see.
+    if sorted(e.get("md5") for e in attachments) != sorted(
+        e.get("md5") for e in expected
+    ):
+        raise Pending("arrival-attachment-content-mismatch")
     internal = message.get("internalDate")
     received_at = ""
     if isinstance(internal, str) and internal.isdigit():

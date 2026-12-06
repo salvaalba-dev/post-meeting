@@ -71,7 +71,7 @@ borra nada.
 | `coherencia.py`, `prompt-coherencia.txt` | informe de contraste para Secretaría |
 | `fuentes.py`, `fusionar.py` | fuentes de la transcripción y fusión |
 | `drive-find.py`, `drive-ls.py`, `diag.py`, `get-dept*.py` | utilidades de diagnóstico y consulta |
-| `tests/gate-arrival-test.py` | prueba seca de la puerta de llegada (8 escenarios, sin datos reales) |
+| `tests/gate-arrival-test.py` | prueba seca de la puerta de llegada (10 escenarios, sin datos reales) |
 
 ## Requisitos
 
@@ -103,15 +103,24 @@ por omisión `meet.example.org`).
 python3 tests/gate-arrival-test.py
 ```
 
-Prueba seca: construye grabaciones y un recibo sintéticos, sustituye Gmail por
-un doble y pide veredicto en ocho escenarios (paquete intacto, adjunto que
-falta, adjunto de más, mensaje borrado, foto reciente, Gmail caído, respuesta
-ambigua). No borra nada.
+Prueba seca: construye grabaciones y un recibo sintéticos, sustituye Gmail y
+Drive por dobles y pide veredicto en diez escenarios (paquete de cinco adjuntos
+intacto, adjunto alterado con el mismo nombre y tamaño, adjunto que falta,
+adjunto de más, parte sin identificador descargable, mensaje borrado tras la
+observación guardada, observación reciente, Gmail caído, descarga de adjunto
+caída, respuesta ambigua). No borra nada: el plan devuelto no llega nunca a
+`remove_verified()`.
 
-**Límite conocido:** la comprobación de adjuntos compara **nombre y tamaño**,
-no bytes. Un fichero distinto con el mismo nombre y tamaño pasaría. Comparar
-bytes exige descargar el paquete entero (hasta ~1 GB por reunión); está
-declarado como defecto, no como garantía.
+La comprobación de llegada se hace en **dos pasos**: primero el conjunto exacto
+de adjuntos por nombre y tamaño, después el **md5 de cada adjunto descargado**
+contra el que el recibo ya guarda. El coste es el del correo, no el de la
+grabación: cinco adjuntos de un paquete real suman ~2,7 MB; el MP4 viaja como
+enlace y no se descarga nunca.
+
+La prueba con Gmail simulado no demuestra que el relay conserve los bytes; eso
+se comprobó una vez con un envío real (sendmail → smtp-relay → Gmail, cinco
+adjuntos, md5 idénticos, mensaje de prueba borrado). Si un MTA reescribiera el
+cuerpo, el gate se cerraría en falso: bloquearía la limpieza, no la autorizaría.
 
 ## Nota de saneamiento
 
