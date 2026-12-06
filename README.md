@@ -1,0 +1,126 @@
+# post-meeting — pipeline de actas a partir de grabaciones
+
+Convierte la grabación de una reunión de Jitsi en un paquete archivado y
+entregado: transcripción, resumen, borrador de acta, PDFs, subida a Drive y
+aviso por correo. Nació para las reuniones de Aquaponics United y se publica
+como referencia de diseño; los valores de despliegue (dominio, buzones, IDs de
+carpetas de Drive) están fuera del repositorio.
+
+## La cadena
+
+```
+grabación Jibri (.mp4)
+   │  finalize-recording.py   publica el MP4 y conserva metadata.json
+   ▼
+orden de la reunión            meeting-order.py / resolve-route.py
+   │  ¿quién la pidió y para qué departamento? sin orden no hay ruta
+   ▼
+transcripción (STT) → resumen → borrador de acta → PDFs
+   │
+   ▼
+archivo (Drive) + entrega (correo) + recibo (schema 2)
+   │
+   ▼
+cotejo.py  ──►  ¿se puede borrar la copia local?  (7 condiciones)
+```
+
+## Tres puertas, y por qué están separadas
+
+El diseño gira alrededor de tres decisiones que **no** deben mezclarse:
+
+1. **Orden** — `resolve-route.py` y `meeting-order.py` deciden el destino. No
+   hay fallback silencioso a un departamento por defecto: sin orden explícita,
+   la grabación queda en HOLD. Dos mapas (`DEPT_MAP`, `DEPT_INBOX_MAP`) y el
+   catálogo de rutas deben coincidir; `check-maps.py` lo comprueba antes de
+   limpiar y detiene la pasada si divergen.
+2. **Recibo** — `cotejo.py` emite un recibo schema 2 con el canal
+   (`accepted-by-sendmail` / `accepted-by-gmail-api`), el destinatario y el
+   `Message-ID`. El recibo acredita **salida**, no llegada; son cosas distintas
+   y el esquema lo dice explícitamente.
+3. **Borrado** — la puerta tiene siete condiciones y exige llegada
+   **demostrada** en el buzón destino, re-consultada **en el momento de borrar**
+   (no una foto guardada semanas antes). Cualquier duda deja HOLD.
+
+Un caso puede cerrarse **por decisión** (`closure` en `meta.json`): entonces se
+informa como RETAINED, no como HOLD, y nunca es candidato a borrado. Cerrar no
+borra nada.
+
+## Estados
+
+| Estado | Significado |
+|---|---|
+| `VERIFIED` | paquete completo, copia en el archivo y llegada acreditada |
+| `HOLD` | alguna condición no se cumple; `--explain` dice cuál y por qué |
+| `RETAINED` | cerrado por decisión con motivo, autor y fecha |
+| `ERROR` | fallo técnico (p. ej. la API de Gmail no responde). No es HOLD: no se borra y se avisa |
+
+`cotejo.py --explain` imprime el motivo por grabación. Cada pasada con
+`--borrar` deja rastro en `cleanup-runs.jsonl`: hora, origen
+(`timer`/`systemd`/`manual`), unidad, uid, qué se borró y por qué no el resto.
+
+## Ficheros
+
+| Fichero | Para qué |
+|---|---|
+| `post-meeting.sh` | orquestador del post-proceso (lo lanza `post-meeting.timer`) |
+| `cotejo.py` | cotejo archivo/entrega/recibo, verificación de llegada y puerta de borrado |
+| `check-maps.py` | coherencia de los tres mapas de rutas |
+| `resolve-route.py`, `resolve-request-context.py`, `meeting-order.py` | orden y destino de cada grabación |
+| `finalize-recording.py` | publica la grabación y conserva su metadata |
+| `acta.py`, `acta_a_pdf.py`, `plantillas/AU_ActaReunion.md` | borrador de acta y su PDF |
+| `coherencia.py`, `prompt-coherencia.txt` | informe de contraste para Secretaría |
+| `fuentes.py`, `fusionar.py` | fuentes de la transcripción y fusión |
+| `drive-find.py`, `drive-ls.py`, `diag.py`, `get-dept*.py` | utilidades de diagnóstico y consulta |
+| `tests/gate-arrival-test.py` | prueba seca de la puerta de llegada (8 escenarios, sin datos reales) |
+
+## Requisitos
+
+- Python 3 y `postfix` para la entrega por correo.
+- Cuenta de servicio de Google con acceso a las carpetas de Drive y lectura del
+  buzón destino (scope `gmail.readonly` o superior), por `subject` sobre el
+  buzón que recibe el aviso.
+- Una clave de API del proveedor de LLM para el resumen y la coherencia.
+
+## Configuración
+
+```sh
+cp config.example config && chmod 600 config
+cp routing-catalog.example.json routing-catalog.json
+```
+
+`config` es un fragmento de shell que `post-meeting.sh` carga con `source`;
+`routing-catalog.json` se genera desde los mapas con `build-routing-catalog.py`.
+Ninguno de los dos se versiona: llevan IDs de carpetas de Drive y buzones.
+`.gitignore` los excluye y `config.example` documenta todas las claves.
+
+Dos variables de entorno permiten mover las rutas: `ROUTING_CATALOG` (por omisión,
+`routing-catalog.json` junto al código) y `MEETING_HOST` (dominio de las salas,
+por omisión `meet.example.org`).
+
+## Pruebas
+
+```sh
+python3 tests/gate-arrival-test.py
+```
+
+Prueba seca: construye grabaciones y un recibo sintéticos, sustituye Gmail por
+un doble y pide veredicto en ocho escenarios (paquete intacto, adjunto que
+falta, adjunto de más, mensaje borrado, foto reciente, Gmail caído, respuesta
+ambigua). No borra nada.
+
+**Límite conocido:** la comprobación de adjuntos compara **nombre y tamaño**,
+no bytes. Un fichero distinto con el mismo nombre y tamaño pasaría. Comparar
+bytes exige descargar el paquete entero (hasta ~1 GB por reunión); está
+declarado como defecto, no como garantía.
+
+## Nota de saneamiento
+
+Este repositorio es una copia saneada del despliegue original: el dominio, los
+buzones y los nombres de personas se han sustituido por `example.org` y por
+roles. Los IDs de carpetas de Drive, el `config` real y los documentos internos
+(estructura de Drive, procedimientos por departamento) **no** están aquí.
+
+## Licencia
+
+Código bajo MIT (ver `LICENSE`). Las imágenes de `au-brand/` son marcas de
+Aquaponics United y **no** están cubiertas por esa licencia.

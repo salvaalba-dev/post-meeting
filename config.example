@@ -1,0 +1,37 @@
+# Configuracion del post-proceso automatico de grabaciones.
+# Copiar como ./config (chmod 600) y ajustar los valores.
+# Es un fragmento de shell: se carga con "source" desde post-meeting.sh.
+
+ENABLED=1
+DEFAULT_DEPT=direccion
+
+# Mapa departamento -> buzon que recibe el paquete de actas.
+# Formato: clave:destinatario, una por linea, terminado en comilla.
+DEPT_MAP="proyectos:proyectos@example.org
+secretaria:secretaria@example.org
+direccion:direccion@example.org
+finanzas:finanzas@example.org"
+
+# Bandeja de entrada por departamento (carpeta de Drive).
+# Formato: clave:ID_DE_CARPETA|nombre visible
+DEPT_INBOX_MAP="proyectos:REEMPLAZAR_ID_PROYECTOS|Proyectos/inbox
+secretaria:REEMPLAZAR_ID_SECRETARIA|Secretaria/inbox
+direccion:REEMPLAZAR_ID_DIRECCION|Direccion/inbox
+finanzas:REEMPLAZAR_ID_FINANZAS|Finanzas/inbox"
+
+# Carpeta final donde se archiva el paquete completo (Drive).
+CLEANUP_ARCHIVE_MAP="proyectos:REEMPLAZAR_ID_ARCHIVO_PROYECTOS
+secretaria:REEMPLAZAR_ID_ARCHIVO_SECRETARIA
+direccion:REEMPLAZAR_ID_ARCHIVO_DIRECCION
+finanzas:REEMPLAZAR_ID_ARCHIVO_FINANZAS"
+
+# Destino de las reuniones de proyecto (carpeta de Drive).
+DESTINO_REUNIONES=REEMPLAZAR_ID_REUNIONES
+
+# Avisos y remitente.
+ALERT_TO=direccion@example.org
+MAIL_FROM=grabaciones@example.org
+COHERENCIA_TO=secretaria@example.org
+
+# Modo de limpieza: delete | report
+CLEANUP_MODE=report

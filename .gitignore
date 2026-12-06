@@ -1,0 +1,6 @@
+config
+routing-catalog.json
+*.bak-*
+__pycache__/
+*.pyc
+recordings/

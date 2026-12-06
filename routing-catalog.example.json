@@ -1,0 +1,9 @@
+{
+  "orders_folder": "REEMPLAZAR_ID_CARPETA_ORDENES",
+  "departments": {
+    "proyectos": "REEMPLAZAR_ID_PROYECTOS",
+    "secretaria": "REEMPLAZAR_ID_SECRETARIA",
+    "direccion": "REEMPLAZAR_ID_DIRECCION",
+    "finanzas": "REEMPLAZAR_ID_FINANZAS"
+  }
+}
