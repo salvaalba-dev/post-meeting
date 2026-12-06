@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dry run of the deletion gate's live arrival re-check. Touches no live data.
+"""Dry run of the deletion gate's live arrival re-check. Reads no production data.
 
 Builds throwaway recordings in a private temp tree, a synthetic schema-2
 receipt and a fake Gmail reader, then asks cleanup_plan() for a verdict in
@@ -27,6 +27,10 @@ spec.loader.exec_module(cotejo)
 
 STEM = "2026-12-05-10-00_reunion_gate_prueba_2026-12-05-10-00-11"
 MESSAGE_ID = "<postmeeting.0123456789abcdef@example.org>"
+# Gmail gives every message its own internal id, even when two copies
+# share a Message-ID header. The stub must not reuse one id: that is
+# what the ambiguity search actually looks at.
+MESSAGE_IDS = ("18c4f1a2b3d40001", "18c4f1a2b3d40002")
 MAILBOX = "almaponia@example.org"
 FILES = [
     (STEM + ".acta.pdf", b"%PDF-1.4 acta\n" * 40),
@@ -73,7 +77,7 @@ class FakeGmail:
         if path == "messages":
             if not self.present:
                 return {"messages": []}
-            return {"messages": [{"id": "abc123def4"} for _ in range(self.found)]}
+            return {"messages": [{"id": mid} for mid in MESSAGE_IDS[: self.found]]}
         if "/attachments/" in path:
             if self.fail_attachments:
                 raise self.fail_attachments
@@ -90,8 +94,9 @@ class FakeGmail:
             if self.with_ids:
                 body["attachmentId"] = "att%d" % index
             parts.append({"filename": name, "body": body})
+        identity = path.split("/", 1)[1] if path.startswith("messages/") else MESSAGE_IDS[0]
         return {
-            "id": "abc123def4",
+            "id": identity,
             "threadId": "t1",
             "labelIds": ["INBOX", "UNREAD"],
             "internalDate": "1764842400000",

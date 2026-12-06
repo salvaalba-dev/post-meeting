@@ -108,7 +108,8 @@ Drive por dobles y pide veredicto en diez escenarios (paquete de cinco adjuntos
 intacto, adjunto alterado con el mismo nombre y tamaño, adjunto que falta,
 adjunto de más, parte sin identificador descargable, mensaje borrado tras la
 observación guardada, observación reciente, Gmail caído, descarga de adjunto
-caída, respuesta ambigua). No borra nada: el plan devuelto no llega nunca a
+caída, respuesta ambigua —dos mensajes distintos con el mismo
+`Message-ID` y sendos id internos—). No borra nada: el plan devuelto no llega nunca a
 `remove_verified()`.
 
 La comprobación de llegada se hace en **dos pasos**: primero el conjunto exacto
