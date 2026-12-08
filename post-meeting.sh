@@ -266,7 +266,7 @@ if [ -z "${POST_MEETING_ONLY:-}" ]; then
 # The same department is named in DEPT_MAP, DEPT_INBOX_MAP and
 # CLEANUP_ARCHIVE_MAP. If they disagree, files land in the wrong final archive
 # and no receipt can see it, so drift blocks the cleanup instead.
-if ! "$WORK_PY" "$MAPCHECK" >>"$LOG_FILE" 2>&1; then
+if ! POST_MEETING_CONFIG="$CONF" "$WORK_PY" "$MAPCHECK" >>"$LOG_FILE" 2>&1; then
   log "HOLD stage=cleanup reason=routing-maps-inconsistent"
 else
 case "${CLEANUP_MODE:-report}" in
