@@ -17,7 +17,7 @@ en el despliegue.
 | `/var/lib/post-meeting/archive-work/<sala>/` | copia de trabajo de lo archivado |
 | `/var/recordings/cleanup-runs.jsonl` | resumen de cada pasada de borrado |
 | `/var/recordings/cleanup-events.jsonl` | intención persistida antes del borrado y confirmación de la eliminación |
-| `post-meeting.timer` | lanza el post-proceso; 08:00 UTC |
+| `post-meeting.timer` | lanza el post-proceso de lunes a viernes, cada hora de 09:00 a 19:00 inclusive (`Europe/Madrid`, 11 disparos programados al día). Tiene `Persistent=true`. |
 
 ## 2. La cadena
 
