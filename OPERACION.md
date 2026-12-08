@@ -13,9 +13,10 @@ en el despliegue.
 | `/opt/post-meeting/config` | configuración real (0600): mapas de departamentos y bandejas |
 | `/opt/post-meeting/routing-catalog.json` | catálogo de rutas, generado desde los mapas |
 | `/var/recordings/` | grabaciones `.mp4` y sus sidecars (`.dept`, `.jibri.json`, `.meta.json`) |
-| `/var/lib/post-meeting/entregas/<fecha>_<sala>/` | paquete entregado + `meta.json` con recibo y llegada |
+| `/var/recordings/entregas/<fecha>_<sala>/` | paquete entregado + `meta.json` con recibo y llegada |
 | `/var/lib/post-meeting/archive-work/<sala>/` | copia de trabajo de lo archivado |
-| `/var/lib/post-meeting/cleanup-runs.jsonl` | registro de cada pasada de borrado |
+| `/var/recordings/cleanup-runs.jsonl` | resumen de cada pasada de borrado |
+| `/var/recordings/cleanup-events.jsonl` | intención persistida antes del borrado y confirmación de la eliminación |
 | `post-meeting.timer` | lanza el post-proceso; 08:00 UTC |
 
 ## 2. La cadena
@@ -53,7 +54,8 @@ un caso cerrado sigue avisando.
 | Veredicto | Causa | Acción |
 |---|---|---|
 | `delivery-missing-or-ambiguous` | no hay —o hay dos— carpetas `<fecha>_<sala>` | mirar `entregas/`; no renombrar a mano sin saber cuál es |
-| `explicit-final-archive-required` | el departamento no tiene carpeta final en `CLEANUP_ARCHIVE_MAP` | añadir la ruta y regenerar el catálogo |
+| `cleanup-config-unreadable` | `--explain` no pudo cargar la configuración Bash | comprobar la ruta y ejecutar con una cuenta autorizada a leer el archivo |
+| `explicit-final-archive-required` | falta el mapa `CLEANUP_ARCHIVE_MAP` o la carpeta final del departamento | revisar el mapa y regenerar el catálogo si se añade una ruta |
 | `delivery-not-confirmed` | el recibo no es schema 2, o no tiene canal, o no tiene huella | regenerar **solo** si hay evidencia original; si no, se archiva con custodia |
 | `receipt-without-message-id` | recibo sin `Message-ID` válido | igual que arriba |
 | `delivery-content-changed` | los artefactos locales ya no coinciden con `files[]` | alguien tocó el paquete después de emitir el recibo: investigar |
@@ -76,8 +78,8 @@ un caso cerrado sigue avisando.
 ## 5. Comandos
 
 ```sh
-# Lectura: imprime el hueco exacto por grabación. NO borra.
-# Ojo: importa el código y consulta Gmail y Drive (modo lectura). No es inerte.
+# Ejecutar con una cuenta autorizada a leer la configuración y las credenciales
+# de lectura del VPS (normalmente root). Consulta Gmail y Drive en modo lectura.
 /opt/whisper-transcribe/venv/bin/python /opt/post-meeting/cotejo.py --explain
 
 # Pasada real de borrado: re-consulta el buzón en ese instante, grabación a
@@ -86,7 +88,7 @@ un caso cerrado sigue avisando.
 
 # Observar la llegada de una entrega concreta (escribe el bloque arrival).
 /opt/whisper-transcribe/venv/bin/python /opt/post-meeting/cotejo.py \
-  --verify-arrival /var/lib/post-meeting/entregas/<fecha>_<sala>/meta.json
+  --verify-arrival '/var/recordings/entregas/<fecha>_<sala>/meta.json'
 
 # Coherencia de los tres mapas (no limpia si divergen).
 /opt/whisper-transcribe/venv/bin/python /opt/post-meeting/check-maps.py
@@ -95,9 +97,14 @@ un caso cerrado sigue avisando.
 /opt/whisper-transcribe/venv/bin/python /opt/post-meeting/tests/gate-arrival-test.py
 ```
 
-`--explain` y `--borrar` son incompatibles por diseño: primero se lee, luego se
-decide. Cada pasada con `--borrar` deja una línea en `cleanup-runs.jsonl` con
-origen (`timer`/`systemd`/`manual`), unidad, uid y el reparto de veredictos.
+Para el diagnóstico de solo lectura, usa `--explain` solo. Si
+`CLEANUP_ARCHIVE_MAP` no está en el entorno, el diagnóstico carga el archivo
+Bash de confianza `/opt/post-meeting/config`. Para indicar otro archivo de
+confianza, usa `POST_MEETING_CONFIG`. Si la carga falla, el diagnóstico
+devuelve código 2 y muestra `cleanup-config-unreadable`.
+
+Cada pasada con `--borrar` deja un resumen en `/var/recordings/cleanup-runs.jsonl`
+con origen (`timer`/`systemd`/`manual`), unidad, UID y reparto de veredictos.
 
 ## 6. Reglas que no se rompen
 
@@ -135,6 +142,7 @@ nunca llegó al otro lado. Sale 1 y dice qué línea.
 
 1. `--explain` → qué veredicto y en qué condición.
 2. `check-maps.py` → si el veredicto apunta a rutas.
-3. `journalctl -u post-meeting` y `cleanup-runs.jsonl` → qué pasó y cuándo.
+3. Consultar `journalctl -u post-meeting`, `/var/recordings/cleanup-runs.jsonl`
+   y, si hubo un borrado, `/var/recordings/cleanup-events.jsonl`.
 4. Buzón destino → ¿el mensaje está, tiene los adjuntos, con qué bytes?
 5. Solo entonces, tocar configuración o volver a emitir evidencia.

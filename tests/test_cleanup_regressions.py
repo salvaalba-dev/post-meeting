@@ -1,3 +1,5 @@
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -86,6 +88,73 @@ class CleanupAudit(unittest.TestCase):
         self.assertEqual(completion["files"], intent["files"])
         self.assertFalse(self.file.exists())
         self.assertFalse(list(self.root.glob(".cleanup-*")))
+
+
+class ExplainConfiguration(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.config = self.root / "routing config"
+
+    def explain(self, **overrides):
+        env = dict(os.environ, POST_MEETING_CONFIG=str(self.config))
+        env.pop("CLEANUP_ARCHIVE_MAP", None)
+        env.update(overrides)
+        stdout, stderr = StringIO(), StringIO()
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch.object(cotejo, "REC", self.root),
+            patch.object(cotejo, "drive_reader") as drive,
+            patch.object(cotejo, "cleanup_plan") as plan,
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            status = cotejo.main(["--explain"])
+        return status, stdout.getvalue(), stderr.getvalue(), drive, plan
+
+    def test_missing_config(self):
+        status, stdout, stderr, drive, _ = self.explain()
+        self.assertEqual(status, 2)
+        self.assertIn("ERROR setup\tcleanup-config-unreadable", stdout)
+        self.assertIn("HOLD cleanup: cleanup-config-unreadable", stderr)
+        drive.assert_not_called()
+
+    def test_readable_config_without_archive_map(self):
+        self.config.write_text("OTHER_SETTING=1\n")
+        status, stdout, _, drive, _ = self.explain()
+        self.assertEqual(status, 2)
+        self.assertIn("ERROR setup\texplicit-final-archive-required", stdout)
+        drive.assert_not_called()
+
+    @unittest.skipUnless(os.name == "posix" and os.geteuid() != 0,
+                         "requires an unprivileged POSIX process")
+    def test_config_without_read_permission(self):
+        self.config.write_text("CLEANUP_ARCHIVE_MAP=team:folder\n")
+        self.config.chmod(0)
+        status, stdout, _, drive, _ = self.explain()
+        self.assertEqual(status, 2)
+        self.assertIn("ERROR setup\tcleanup-config-unreadable", stdout)
+        drive.assert_not_called()
+
+    def test_readable_config_supplies_routes_without_touching_recording(self):
+        self.config.write_text("CLEANUP_ARCHIVE_MAP=team:folder\n")
+        recording = self.root / "sample.mp4"
+        recording.write_bytes(b"fixture")
+        status, stdout, _, drive, plan = self.explain()
+        self.assertEqual(status, 0)
+        self.assertIn("VERIFIED sample.mp4", stdout)
+        plan.assert_called_once_with(
+            recording, self.root / "entregas", {"team": "folder"},
+            drive.return_value, reverify=False, explain=True,
+        )
+        self.assertEqual(recording.read_bytes(), b"fixture")
+        self.assertFalse(list(self.root.glob("cleanup-*.jsonl")))
+
+    def test_environment_map_takes_precedence(self):
+        status, _, _, drive, _ = self.explain(CLEANUP_ARCHIVE_MAP="team:folder")
+        self.assertEqual(status, 0)
+        drive.assert_called_once_with()
 
 
 if __name__ == "__main__":
