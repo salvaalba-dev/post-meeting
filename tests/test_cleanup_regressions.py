@@ -73,6 +73,66 @@ class RoutingMaps(unittest.TestCase):
                 self.check(1)
 
 
+class CanonicalDelivery(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        self.recording = root / "lab-meeting.mp4"
+        self.deliveries = root / "entregas"
+        self.preserved = self.deliveries / ("2026-10-09_" + self.recording.stem)
+        self.canonical = self.deliveries / ("2026-10-11_" + self.recording.stem)
+        for folder, department in ((self.preserved, "legacy"), (self.canonical, "projects")):
+            folder.mkdir(parents=True)
+            (folder / "meta.json").write_text(json.dumps({
+                "room": self.recording.stem, "department": department,
+            }))
+        self.decisions = root / "decisions"
+        self.decisions.mkdir()
+        decision_patch = patch.object(cotejo, "DECISIONS", self.decisions)
+        decision_patch.start()
+        self.addCleanup(decision_patch.stop)
+
+    def approve(self, name="decision.json", **changes):
+        record = {
+            "schema": 1,
+            "tipo": "designacion-canonica-documental",
+            "estado": "aprobada",
+            "grabacion": self.recording.stem,
+            "paquete_canonico": str(self.canonical),
+            "paquete_conservado_en_su_sitio": str(self.preserved),
+        }
+        (self.decisions / name).write_text(json.dumps(dict(record, **changes)))
+
+    def test_duplicates_need_an_approved_decision(self):
+        self.approve(estado="borrador")
+        with self.assertRaisesRegex(cotejo.Pending, "delivery-missing-or-ambiguous"):
+            cotejo.delivery_metadata_path(self.recording, self.deliveries)
+
+    def test_approved_decision_selects_canonical_and_still_requires_receipt(self):
+        self.approve()
+        old_metadata = (self.preserved / "meta.json").read_bytes()
+        canonical_metadata = (self.canonical / "meta.json").read_bytes()
+        with self.assertRaisesRegex(cotejo.Pending, "delivery-not-confirmed"):
+            cotejo.cleanup_plan(self.recording, self.deliveries, {"projects": "final"}, None)
+        self.assertEqual((self.preserved / "meta.json").read_bytes(), old_metadata)
+        self.assertEqual((self.canonical / "meta.json").read_bytes(), canonical_metadata)
+
+    def test_missing_canonical_does_not_fall_back_to_preserved(self):
+        self.approve()
+        (self.canonical / "meta.json").unlink()
+        self.canonical.rmdir()
+        with self.assertRaisesRegex(cotejo.Pending, "invalid-delivery-decision"):
+            cotejo.delivery_metadata_path(self.recording, self.deliveries)
+
+    def test_conflicting_decisions_do_not_select_an_artifact(self):
+        self.approve()
+        self.approve("other.json", paquete_canonico=str(self.preserved),
+                     paquete_conservado_en_su_sitio=str(self.canonical))
+        with self.assertRaisesRegex(cotejo.Pending, "invalid-delivery-decision"):
+            cotejo.delivery_metadata_path(self.recording, self.deliveries)
+
+
 class CleanupAudit(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
