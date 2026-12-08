@@ -1,0 +1,92 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import cotejo
+
+
+class RoutingMaps(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.config = Path(directory.name) / "routing config"
+
+    def check(self, expected):
+        env = dict(os.environ, POST_MEETING_CONFIG=str(self.config),
+                   DEPT_MAP="a:b", DEPT_INBOX_MAP="a:c", CLEANUP_ARCHIVE_MAP="a:d")
+        result = subprocess.run([sys.executable, ROOT / "check-maps.py"],
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        self.assertEqual("RESULT consistent" in result.stdout, expected == 0)
+
+    def test_missing_config(self):
+        self.check(2)
+
+    def test_empty_config_with_inherited_maps(self):
+        self.config.touch()
+        self.check(1)
+
+    def test_missing_required_map(self):
+        self.config.write_text("DEPT_MAP=a:b\nDEPT_INBOX_MAP=a:c\n")
+        self.check(1)
+
+    def test_valid_config_with_space_in_path(self):
+        self.config.write_text("DEPT_MAP=a:b\nDEPT_INBOX_MAP=a:c\nCLEANUP_ARCHIVE_MAP=a:d\n")
+        self.check(0)
+
+
+class CleanupAudit(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.enter_rec = patch.object(cotejo, "REC", self.root)
+        self.enter_rec.start()
+        self.addCleanup(self.enter_rec.stop)
+        self.file = self.root / "sample.mp4"
+        self.file.write_bytes(b"fixture")
+        self.plan = [(self.file, cotejo.fingerprint(self.file))]
+        self.log = self.root / "cleanup-events.jsonl"
+
+    def events(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_unwritable_audit_restores_recording(self):
+        self.log.mkdir()
+        with self.assertRaises(OSError):
+            cotejo.remove_verified(self.plan)
+        self.assertEqual(self.file.read_bytes(), b"fixture")
+        self.assertFalse(list(self.root.glob(".cleanup-*")))
+
+    def test_intent_precedes_unlink_and_recovery_finishes_once(self):
+        unlink = Path.unlink
+
+        def interrupt(path, *args, **kwargs):
+            if path.name == self.file.name:
+                self.assertEqual([e["event"] for e in self.events()], ["intent"])
+                self.assertEqual(path.read_bytes(), b"fixture")
+                raise InterruptedError("simulated stop")
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", interrupt), self.assertRaises(InterruptedError):
+            cotejo.remove_verified(self.plan)
+        cotejo.recover_cleanup(self.root)
+        cotejo.recover_cleanup(self.root)
+        intent, completion = self.events()
+        self.assertEqual(completion["event"], "purged")
+        self.assertEqual(intent["transaction"], completion["transaction"])
+        self.assertEqual(intent["files"], [self.plan[0][1]])
+        self.assertEqual(completion["files"], intent["files"])
+        self.assertFalse(self.file.exists())
+        self.assertFalse(list(self.root.glob(".cleanup-*")))
+
+
+if __name__ == "__main__":
+    unittest.main()

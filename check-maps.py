@@ -24,16 +24,16 @@ SEP = "\x1e"
 def read_maps():
     names = " ".join('"$%s"' % name for name in MAPS)
     script = (
-        "set -a; . " + CONFIG + " >/dev/null 2>&1; "
+        'unset ' + ' '.join(MAPS) + '; set -a; . "$1" >/dev/null 2>&1 || exit 2; '
         'printf "%s' + SEP + '%s' + SEP + '%s' + SEP + '" ' + names
     )
     done = subprocess.run(
-        ["bash", "-c", script], capture_output=True, text=True, timeout=30
+        ["bash", "-c", script, "check-maps", os.path.abspath(CONFIG)], capture_output=True, text=True, timeout=30
     )
     if done.returncode != 0:
         raise ValueError("no se pudo leer la configuracion con bash")
     parts = done.stdout.split(SEP)
-    if len(parts) < len(MAPS):
+    if len(parts) != len(MAPS) + 1 or parts[-1]:
         raise ValueError("salida incompleta al leer los mapas")
     return dict(zip(MAPS, parts))
 
@@ -68,6 +68,9 @@ def main():
     for name in MAPS:
         values, conflicts = parse(raw[name])
         parsed[name] = values
+        if not values or not all(values.values()):
+            failed = True
+            print("ERROR %s: mapa o destino vacio" % name)
         for key, first, second in conflicts:
             failed = True
             print("ERROR %s: '%s' definido dos veces (%s / %s)" % (name, key, first, second))

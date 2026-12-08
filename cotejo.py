@@ -767,7 +767,9 @@ def remove_group(root, plan):
             raise Pending("staged-content-changed")
         sync_directory(stage)
         sync_directory(root)
-        write_metadata(journal, {"state": "committed", "files": [e for _, e in plan]})
+        files = [e for _, e in plan]
+        audit_group(stage, files, "intent")
+        write_metadata(journal, {"state": "committed", "files": files, "audited": True})
     except Exception:
         recover_stage(stage)
         raise
@@ -798,6 +800,8 @@ def recover_stage(stage):
         )
     ):
         raise Pending("invalid-cleanup-journal-path")
+    if journal["state"] == "committed" and not journal.get("audited"):
+        audit_group(stage, files, "recovery-intent")
     for entry in files:
         staged = stage / entry["name"]
         if not staged.exists() and not staged.is_symlink():
@@ -819,6 +823,8 @@ def recover_stage(stage):
             staged.unlink()
     sync_directory(stage.parent)
     sync_directory(stage)
+    if journal["state"] == "committed":
+        audit_group(stage, files, "purged")
     (stage / "journal.json").unlink()
     stage.rmdir()
     sync_directory(stage.parent)
@@ -858,6 +864,13 @@ def execution_origin():
     return "manual"
 
 
+def audit_group(stage, files, event):
+    append_audit("cleanup-events.jsonl", {
+        "event": event, "transaction": str(stage), "files": files,
+        "origin": execution_origin(),
+    })
+
+
 def record_run(origin, removed, held, reasons, retained=()):
     """Append proof of who ran the cleanup and what it did, before returning.
 
@@ -865,23 +878,24 @@ def record_run(origin, removed, held, reasons, retained=()):
     the record is written on the same pass that removes files, not by the
     caller and not from memory.
     """
-    entry = {
+    append_audit("cleanup-runs.jsonl", {"origin": origin, "removed": removed,
+                  "held": held, "retained": list(retained), "reasons": reasons})
+
+
+def append_audit(filename, entry):
+    entry.update({
         "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "origin": origin,
         "unit": cgroup_unit(),
         "invocation": os.environ.get("INVOCATION_ID", ""),
         "uid": os.geteuid(),
         "pid": os.getpid(),
-        "removed": removed,
-        "held": held,
-        "retained": list(retained),
-        "reasons": reasons,
-    }
-    descriptor = os.open(REC / "cleanup-runs.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    })
+    descriptor = os.open(REC / filename, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
     with os.fdopen(descriptor, "a", encoding="utf-8") as stream:
         stream.write(json.dumps(entry, sort_keys=True) + "\n")
         stream.flush()
         os.fsync(stream.fileno())
+    sync_directory(REC)
 
 
 def main(argv=None):
@@ -1004,6 +1018,7 @@ def main(argv=None):
             record_run(origin, removed, held, reasons, retained)
         except OSError as exc:
             print("run-not-recorded: " + type(exc).__name__, file=sys.stderr)
+            return 2
     return 2 if pending else 0
 
 
