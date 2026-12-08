@@ -41,7 +41,7 @@ TREE="$TMP/tree"
 mkdir -p "$TREE"
 
 if [ -n "$LOCAL_TREE" ]; then
-  tar -C "$LOCAL_TREE" czf - "${EXC[@]/#/--exclude=}" . 2>/dev/null | tar xzf - -C "$TREE" || {
+  tar -czf - -C "$LOCAL_TREE" "${EXC[@]/#/--exclude=}" . 2>/dev/null | tar xzf - -C "$TREE" || {
     echo "no puedo leer $LOCAL_TREE" >&2; exit 2; }
 else
   remote=""

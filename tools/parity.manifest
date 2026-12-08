@@ -72,3 +72,4 @@ repo-only	tools/parity-check.sh	el comprobador
 repo-only	tools/parity.manifest	la lista que lee el comprobador
 repo-only	tests/test_cleanup_regressions.py	regresiones de configuración y auditoría
 repo-only	.github/workflows/cleanup.yml	pruebas de la PR
+repo-only	tests/parity-local.sh	regresión del cotejo con LOCAL_TREE
