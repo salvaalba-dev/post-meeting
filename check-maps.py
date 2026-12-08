@@ -18,14 +18,17 @@ import sys
 
 CONFIG = os.environ.get("POST_MEETING_CONFIG", "/opt/post-meeting/config")
 MAPS = ("DEPT_MAP", "DEPT_INBOX_MAP", "CLEANUP_ARCHIVE_MAP")
+SHARED_MAILBOXES = "SHARED_DEPT_MAILBOXES"
 SEP = "\x1e"
 
 
 def read_maps():
-    names = " ".join('"$%s"' % name for name in MAPS)
+    settings = (*MAPS, SHARED_MAILBOXES)
+    names = " ".join('"$%s"' % name for name in settings)
+    format_string = SEP.join(["%s"] * len(settings)) + SEP
     script = (
-        'unset ' + ' '.join(MAPS) + '; set -a; . "$1" >/dev/null 2>&1 || exit 2; '
-        'printf "%s' + SEP + '%s' + SEP + '%s' + SEP + '" ' + names
+        'unset ' + ' '.join(settings) + '; set -a; . "$1" >/dev/null 2>&1 || exit 2; '
+        'printf "' + format_string + '" ' + names
     )
     done = subprocess.run(
         ["bash", "-c", script, "check-maps", os.path.abspath(CONFIG)], capture_output=True, text=True, timeout=30
@@ -33,9 +36,9 @@ def read_maps():
     if done.returncode != 0:
         raise ValueError("no se pudo leer la configuracion con bash")
     parts = done.stdout.split(SEP)
-    if len(parts) != len(MAPS) + 1 or parts[-1]:
+    if len(parts) != len(settings) + 1 or parts[-1]:
         raise ValueError("salida incompleta al leer los mapas")
-    return dict(zip(MAPS, parts))
+    return dict(zip(settings, parts))
 
 
 def parse(raw):
@@ -54,6 +57,30 @@ def parse(raw):
             conflicts.append((key, result[key], value))
         result[key] = value
     return result, conflicts
+
+
+def shared_mailbox_pairs(raw, maps):
+    """Recognize explicit mailbox sharing only for independently filed departments."""
+    declared, conflicts = parse(raw)
+    if conflicts or any(
+        line.strip() and not line.lstrip().startswith("#") and ":" not in line
+        for line in raw.splitlines()
+    ):
+        raise ValueError("declaración inválida o duplicada")
+
+    mail, inbox, archive = (maps[name] for name in MAPS)
+    pairs = set()
+    for left, right in declared.items():
+        complete = all(values.get(left) and values.get(right) for values in maps.values())
+        if left == right or not complete:
+            raise ValueError("ambos departamentos requieren rutas completas")
+        if mail[left] != mail[right]:
+            raise ValueError("los departamentos declarados deben compartir el mismo buzón")
+        left_inbox, right_inbox = (inbox[key].split("|", 1)[0].strip() for key in (left, right))
+        if not (left_inbox and right_inbox) or left_inbox == right_inbox or archive[left] == archive[right]:
+            raise ValueError("cada departamento debe tener su propia bandeja y archivo final")
+        pairs.add(tuple(sorted((left, right))))
+    return pairs
 
 
 def main():
@@ -76,12 +103,21 @@ def main():
             print("ERROR %s: '%s' definido dos veces (%s / %s)" % (name, key, first, second))
         print("INFO %s: %d claves" % (name, len(values)))
 
-    # An alias pair must be an alias pair in every map that knows both keys.
+    try:
+        shared = shared_mailbox_pairs(raw[SHARED_MAILBOXES], parsed)
+    except ValueError as exc:
+        print("ERROR %s: %s" % (SHARED_MAILBOXES, exc))
+        shared = set()
+        failed = True
+
+    # A true alias must agree in every map that knows both keys.
     for other in MAPS[1:]:
         first, second = parsed[MAPS[0]], parsed[other]
         for left in first:
             for right in first:
                 if left >= right or left not in second or right not in second:
+                    continue
+                if (left, right) in shared:
                     continue
                 if (first[left] == first[right]) != (second[left] == second[right]):
                     failed = True
@@ -98,7 +134,9 @@ def main():
         aliases[name] = {tuple(sorted(v)) for v in groups.values() if len(v) > 1}
     for group in set().union(*aliases.values()) if aliases else set():
         present = [name for name in MAPS if group in aliases.get(name, set())]
-        if len(present) > 1:
+        if group in shared and present == [MAPS[0]]:
+            print("INFO buzón compartido %s" % " / ".join(group))
+        elif len(present) > 1:
             print("INFO alias %s en %s" % (" == ".join(group), ", ".join(present)))
         else:
             print(
