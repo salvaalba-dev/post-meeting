@@ -898,6 +898,23 @@ def append_audit(filename, entry):
     sync_directory(REC)
 
 
+def explain_archive_map():
+    """Load the operator's Bash config when no route map was supplied."""
+    config = os.path.abspath(
+        os.environ.get("POST_MEETING_CONFIG", "/opt/post-meeting/config")
+    )
+    try:
+        result = subprocess.run(
+            ["bash", "-c",
+             '. "$1" >/dev/null 2>&1 || exit 2; printf "%s" "${CLEANUP_ARCHIVE_MAP:-}"',
+             "cotejo", config],
+            check=True, capture_output=True, text=True, timeout=30,
+        )
+    except (OSError, UnicodeError, subprocess.SubprocessError) as exc:
+        raise Pending("cleanup-config-unreadable") from exc
+    return result.stdout
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -934,7 +951,10 @@ def main(argv=None):
             else:
                 raise Pending("message-required")
             return 0
-        routes = archive_routes(os.environ.get("CLEANUP_ARCHIVE_MAP", ""))
+        archive_map = os.environ.get("CLEANUP_ARCHIVE_MAP")
+        if archive_map is None and args.explain and not args.borrar:
+            archive_map = explain_archive_map()
+        routes = archive_routes(archive_map or "")
         if not routes:
             raise Pending("explicit-final-archive-required")
         if args.borrar:
@@ -952,6 +972,8 @@ def main(argv=None):
             print("ERROR setup\t" + reason)
         if args.verify_arrival:
             print("HOLD arrival: " + reason, file=sys.stderr)
+        elif reason == "cleanup-config-unreadable":
+            print("HOLD cleanup: " + reason, file=sys.stderr)
         else:
             print(
                 "HOLD cleanup: configuration or delivery evidence unavailable",
