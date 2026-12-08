@@ -53,7 +53,9 @@ un caso cerrado sigue avisando.
 
 | Veredicto | Causa | Acción |
 |---|---|---|
-| `delivery-missing-or-ambiguous` | no hay —o hay dos— carpetas `<fecha>_<sala>` | mirar `entregas/`; no renombrar a mano sin saber cuál es |
+| `delivery-missing-or-ambiguous` | falta la carpeta `<fecha>_<sala>` o hay varias sin una selección aplicable | revisar `entregas/` y la decisión de custodia |
+| `invalid-delivery-decision` | la decisión aprobada es ilegible, incompatible con las dos carpetas o está duplicada | revisar el registro de custodia y conservar ambos paquetes |
+| `delivery-selection-changed` | cambió la carpeta seleccionada al verificar la llegada | revisar la selección y repetir el diagnóstico |
 | `cleanup-config-unreadable` | `--explain` no pudo cargar la configuración Bash | comprobar la ruta y ejecutar con una cuenta autorizada a leer el archivo |
 | `explicit-final-archive-required` | falta el mapa `CLEANUP_ARCHIVE_MAP` o la carpeta final del departamento | revisar el mapa y regenerar el catálogo si se añade una ruta |
 | `delivery-not-confirmed` | el recibo no es schema 2, o no tiene canal, o no tiene huella | regenerar **solo** si hay evidencia original; si no, se archiva con custodia |
@@ -76,6 +78,12 @@ un caso cerrado sigue avisando.
 | `error:<Clase>` | fallo no clasificado | mirar el journal; nunca expone cuerpo de respuesta |
 
 ## 5. Comandos
+
+Cuando hay dos paquetes para la misma grabación, una decisión aprobada en
+`/var/lib/post-meeting/decisions/` puede identificar la carpeta canónica. El
+registro debe identificar la grabación y los dos directorios exactos. Ambas
+carpetas se conservan. Se comprueban el recibo y la integridad del paquete
+seleccionado antes de autorizar una limpieza.
 
 ```sh
 # Ejecutar con una cuenta autorizada a leer la configuración y las credenciales

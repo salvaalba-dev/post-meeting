@@ -21,6 +21,7 @@ from email.parser import BytesParser
 from pathlib import Path
 
 REC = Path("/var/recordings")
+DECISIONS = Path("/var/lib/post-meeting/decisions")
 # Derived artifacts live beside drive.json, named with the full recording stem.
 ARCHIVE_WORK = Path(
     os.environ.get("ARCHIVE_WORK_DIR", "/var/lib/post-meeting/archive-work")
@@ -618,14 +619,8 @@ def archive_index(folder, request):
     raise Pending("archive-listing-limit")
 
 
-def cleanup_plan(recording, deliveries, routes, request, reverify=False, explain=False):
-    """Return a complete verified group or raise; never match by substring."""
-    if any(
-        other != recording and room_name(other) == room_name(recording)
-        for other in recording.parent.glob("*.mp4")
-    ):
-        raise Pending("shared-local-derivatives")
-    matches = []
+def delivery_metadata_path(recording, deliveries):
+    matches = {}
     for directory in deliveries.iterdir():
         # Only this exact recording's dated delivery directory is eligible.
         if not re.fullmatch(
@@ -634,10 +629,55 @@ def cleanup_plan(recording, deliveries, routes, request, reverify=False, explain
             continue
         if directory.is_symlink() or not directory.is_dir():
             raise Pending("invalid-delivery-directory")
-        matches.append(directory / "meta.json")
-    if len(matches) != 1:
+        matches[str(directory)] = directory / "meta.json"
+    if not matches or len(matches) > 2:
         raise Pending("delivery-missing-or-ambiguous")
-    metadata = read_metadata(matches[0])
+
+    # The decision selects between two existing, exactly bound packages. The
+    # rest of the cleanup checks the selected metadata and artifacts as usual.
+    if DECISIONS.is_symlink():
+        raise Pending("invalid-delivery-decision")
+    selected = None
+    for path in DECISIONS.glob("*.json"):
+        try:
+            decision = read_metadata(path)
+        except (OSError, ValueError) as exc:
+            raise Pending("invalid-delivery-decision") from exc
+        if (
+            decision.get("tipo") != "designacion-canonica-documental"
+            or decision.get("grabacion") != recording.stem
+            or decision.get("estado") != "aprobada"
+        ):
+            continue
+        canonical = decision.get("paquete_canonico")
+        preserved = decision.get("paquete_conservado_en_su_sitio")
+        if (
+            decision.get("schema") != 1
+            or not isinstance(canonical, str)
+            or not isinstance(preserved, str)
+            or canonical == preserved
+            or canonical not in matches
+            or preserved not in matches
+            or selected is not None
+        ):
+            raise Pending("invalid-delivery-decision")
+        selected = matches[canonical]
+    if selected is not None:
+        return selected
+    if len(matches) == 1:
+        return next(iter(matches.values()))
+    raise Pending("delivery-missing-or-ambiguous")
+
+
+def cleanup_plan(recording, deliveries, routes, request, reverify=False, explain=False):
+    """Return a complete verified group or raise; never match by substring."""
+    if any(
+        other != recording and room_name(other) == room_name(recording)
+        for other in recording.parent.glob("*.mp4")
+    ):
+        raise Pending("shared-local-derivatives")
+    meta_path = delivery_metadata_path(recording, deliveries)
+    metadata = read_metadata(meta_path)
     department = validate_binding(metadata, recording)
     folder = routes.get(department)
     if not folder:
@@ -678,7 +718,7 @@ def cleanup_plan(recording, deliveries, routes, request, reverify=False, explain
     if receipt.get("files") != local:
         raise Pending("delivery-content-changed")
     for entry in local[1:]:
-        if fingerprint(matches[0].parent / entry["name"]) != entry:
+        if fingerprint(meta_path.parent / entry["name"]) != entry:
             raise Pending("delivery-copy-mismatch")
     index = archive_index(folder, request)
     # Each artifact consumes a distinct Drive object, even with identical bytes.
@@ -713,11 +753,13 @@ def cleanup_plan(recording, deliveries, routes, request, reverify=False, explain
         fresh = arrival_record(metadata, gmail_reader(mailbox_for(metadata)))
         if fresh.get("message_id") != receipt.get("message_id"):
             raise Pending("arrival-message-id-mismatch")
-        current = read_metadata(matches[0])
+        if delivery_metadata_path(recording, deliveries) != meta_path:
+            raise Pending("delivery-selection-changed")
+        current = read_metadata(meta_path)
         if current.get("delivery") != metadata.get("delivery"):
             raise Pending("delivery-changed-before-arrival")
         current["arrival"] = fresh
-        write_metadata(matches[0], current)
+        write_metadata(meta_path, current)
         return list(zip(candidates, local))
     if arrival_gap:
         raise Pending("arrival-not-verified")
