@@ -12,6 +12,11 @@ secretaria:secretaria@example.org
 direccion:direccion@example.org
 finanzas:finanzas@example.org"
 
+# Opcional. Pares departamento:departamento que comparten buzón y tienen
+# bandejas y archivos finales distintos. DEPT_MAP debe declarar la misma
+# dirección para ambas claves.
+# SHARED_DEPT_MAILBOXES="proyectos:secretaria"
+
 # Bandeja de entrada por departamento (carpeta de Drive).
 # Formato: clave:ID_DE_CARPETA|nombre visible
 DEPT_INBOX_MAP="proyectos:REEMPLAZAR_ID_PROYECTOS|Proyectos/inbox

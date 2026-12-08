@@ -22,7 +22,8 @@ class RoutingMaps(unittest.TestCase):
 
     def check(self, expected):
         env = dict(os.environ, POST_MEETING_CONFIG=str(self.config),
-                   DEPT_MAP="a:b", DEPT_INBOX_MAP="a:c", CLEANUP_ARCHIVE_MAP="a:d")
+                   DEPT_MAP="a:b", DEPT_INBOX_MAP="a:c", CLEANUP_ARCHIVE_MAP="a:d",
+                   SHARED_DEPT_MAILBOXES="proyectos:secretaria")
         result = subprocess.run([sys.executable, ROOT / "check-maps.py"],
                                 env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
@@ -42,6 +43,34 @@ class RoutingMaps(unittest.TestCase):
     def test_valid_config_with_space_in_path(self):
         self.config.write_text("DEPT_MAP=a:b\nDEPT_INBOX_MAP=a:c\nCLEANUP_ARCHIVE_MAP=a:d\n")
         self.check(0)
+
+    def test_shared_mailbox_requires_explicit_declaration(self):
+        maps = (
+            'DEPT_MAP="proyectos:shared@example.org\nsecretaria:shared@example.org"\n'
+            'DEPT_INBOX_MAP="proyectos:project_inbox\nsecretaria:secretary_inbox"\n'
+            'CLEANUP_ARCHIVE_MAP="proyectos:project_archive\nsecretaria:secretary_archive"\n'
+        )
+        self.config.write_text(maps)
+        self.check(1)
+        self.config.write_text(maps + 'SHARED_DEPT_MAILBOXES="proyectos:secretaria"\n')
+        self.check(0)
+
+    def test_shared_mailbox_does_not_allow_shared_drive_destinations(self):
+        maps = (
+            'DEPT_MAP="proyectos:shared@example.org\nsecretaria:shared@example.org"\n'
+            'DEPT_INBOX_MAP="proyectos:project_inbox|Proyectos\nsecretaria:secretary_inbox|Secretaría"\n'
+            'CLEANUP_ARCHIVE_MAP="proyectos:project_archive\nsecretaria:secretary_archive"\n'
+            'SHARED_DEPT_MAILBOXES="proyectos:secretaria"\n'
+        )
+        for source, target in (
+            ("project_inbox", "secretary_inbox"),
+            ("project_archive", "secretary_archive"),
+            ("proyectos:project_archive\n", ""),
+            ("proyectos:shared@example.org", "proyectos:other@example.org"),
+        ):
+            with self.subTest(source=source, target=target):
+                self.config.write_text(maps.replace(source, target), encoding="utf-8")
+                self.check(1)
 
 
 class CleanupAudit(unittest.TestCase):
